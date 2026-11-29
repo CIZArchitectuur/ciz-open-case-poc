@@ -52,5 +52,5 @@ jobs:
                 Log_s contains 'offset' or Log_s contains 'broker', 'kafka offset or broker',
                 Log_s contains 'postgres' or Log_s contains 'query', 'postgresql',
                 Log_s contains 'unsupported' or Log_s contains 'invalid', 'configuration', 'other')
-            | summarize count(), latest=max(TimeGenerated) by ContainerAppName_s, RevisionName_s, reason, category
-            | order by latest desc" -o table
+            | summarize count(), lastSeen=max(TimeGenerated) by ContainerAppName_s, RevisionName_s, reason, category
+            | order by lastSeen desc" -o table
