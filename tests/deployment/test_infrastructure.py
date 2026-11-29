@@ -59,15 +59,13 @@ class DeploymentContracts(unittest.TestCase):
             'address', 'structuring', 'impairment', 'pipeline-mock', 'status', 'kong',
             'frontend', 'keycloak', 's3'})
         self.assertEqual([s['name'] for s in specs if s['external']], ['frontend'])
-        for name in ('bas', 'status'):
-            self.assertEqual(next(s for s in specs if s['name'] == name)['minReplicas'], 1)
         for name in ('policy', 'document', 'case', 'assessment', 'frontend', 'keycloak'):
             self.assertEqual(next(s for s in specs if s['name'] == name)['minReplicas'], 0)
 
     def test_workflow_scales_on_kafka_lag_and_pending_retries(self):
         mode = self.apps['parameters']['kafkaScalingMode']
-        self.assertEqual(mode['defaultValue'], 'workflow')
-        self.assertEqual(set(mode['allowedValues']), {'always-on', 'workflow'})
+        self.assertEqual(mode['defaultValue'], 'all')
+        self.assertEqual(set(mode['allowedValues']), {'always-on', 'workflow', 'all'})
         variables = self.apps['variables']
         workflow = next(s for s in variables['specs'] if s['name'] == 'workflow')
         self.assertEqual(workflow['minReplicas'], "[if(variables('workflowOnDemand'), 0, 1)]")
@@ -93,6 +91,19 @@ class DeploymentContracts(unittest.TestCase):
         self.assertEqual(database_rule['type'], 'postgresql')
         self.assertEqual(database_rule['metadata']['sslmode'], 'require')
         self.assertEqual(database_rule['auth'], [{'triggerParameter': 'password', 'secretRef': 'db-password'}])
+
+    def test_bas_and_status_have_opt_in_consumer_rules(self):
+        variables = self.apps['variables']
+        for name in ('bas', 'status'):
+            app = next(spec for spec in variables['specs'] if spec['name'] == name)
+            self.assertEqual(app['minReplicas'], "[if(variables('allConsumersOnDemand'), 0, 1)]")
+            rule = variables['kafkaScaleRulesByApp'][name]
+            self.assertEqual(rule, f"[if(variables('allConsumersOnDemand'), variables('{name}ScaleRules'), createArray())]")
+        submission, document, pending = variables['basScaleRules']
+        self.assertIn("'application.submitted', 'bas-submissions'", submission)
+        self.assertIn("'document.received', 'bas-document-receipts'", document)
+        self.assertIn("'bas', variables(", pending)
+        self.assertIn("'application.status.changed', 'administrative-support-mock'", variables['statusScaleRules'][0])
 
     def test_documents_use_stateless_s3_gateway_and_managed_blob(self):
         specs = self.apps['variables']['specs']
@@ -192,10 +203,12 @@ class DeploymentContracts(unittest.TestCase):
                    PIPELINE_GITHUB_TOKEN='build-token', REGISTRY_PASSWORD='pull-token',
                    DEFAULT_DOMAIN='example.invalid', IMAGE_TAG='test')
         values = parameters.parameters('apps', env)['parameters']
-        self.assertEqual(values['kafkaScalingMode']['value'], 'workflow')
+        self.assertEqual(values['kafkaScalingMode']['value'], 'all')
+        self.assertEqual(parameters.parameters('apps', env | {'AZURE_KAFKA_SCALING': 'workflow'})
+                         ['parameters']['kafkaScalingMode']['value'], 'workflow')
         self.assertEqual(parameters.parameters('apps', env | {'AZURE_KAFKA_SCALING': 'always-on'})
                          ['parameters']['kafkaScalingMode']['value'], 'always-on')
-        with self.assertRaisesRegex(ValueError, '^AZURE_KAFKA_SCALING must be always-on or workflow$'):
+        with self.assertRaisesRegex(ValueError, '^AZURE_KAFKA_SCALING must be always-on, workflow, or all$'):
             parameters.parameters('apps', env | {'AZURE_KAFKA_SCALING': 'invalid'})
         self.assertNotIn('openAiApiKey', values)
         self.assertNotIn('ocrRemoteBaseUrl', values)

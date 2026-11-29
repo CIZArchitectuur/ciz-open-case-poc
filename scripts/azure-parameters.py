@@ -29,9 +29,9 @@ def parameters(stage, env):
             raise ValueError('OCR_REMOTE_BASE_URL must be an HTTPS origin without credentials')
     values = dict(environment=env.get('AZURE_ENVIRONMENT', 'dev'), suffix=env['AZURE_SUFFIX'],
                   postgresAdminPassword=env['POSTGRES_ADMIN_PASSWORD'])
-    kafka_mode = env.get('AZURE_KAFKA_SCALING', 'workflow')
-    if kafka_mode not in ('always-on', 'workflow'):
-        raise ValueError('AZURE_KAFKA_SCALING must be always-on or workflow')
+    kafka_mode = env.get('AZURE_KAFKA_SCALING', 'all')
+    if kafka_mode not in ('always-on', 'workflow', 'all'):
+        raise ValueError('AZURE_KAFKA_SCALING must be always-on, workflow, or all')
     if stage == 'apps':
         for name in ('REGISTRY_PASSWORD', 'DEFAULT_DOMAIN', 'IMAGE_TAG'):
             if not env.get(name):

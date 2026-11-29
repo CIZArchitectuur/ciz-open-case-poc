@@ -8,7 +8,7 @@ import uuid
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.ciz_facts import unique_personal_data
+from tests.ciz_facts import COMPLETE_CIZ_FACTS, unique_personal_data
 
 BASE = os.environ['FRONTEND_URL'].rstrip('/')
 PASSWORD = os.environ['DEMO_USER_PASSWORD']
@@ -104,6 +104,17 @@ def verify_bas_ocr(path, get_staff_headers, deadline):
     wait(check, 'BAS OCR and source artifact', attempts=None, deadline=deadline)
 
 
+def complete_registration(tasks, staff):
+    registration = next(task for task in tasks if task['type'] == 'REGISTRATION_ACCEPTANCE')
+    path = f"/api/tasks/{registration['taskId']}"
+    wait(lambda: call('GET', f'{path}/intake-form', headers=staff(), timeout=20), 'registration policy readiness')
+    stage('registration publishes the Kafka status change')
+    result = call('POST', f'{path}/complete', headers=staff(), json={
+        'facts': COMPLETE_CIZ_FACTS, 'registrationOutcome': 'ACCEPTED',
+    }).json()
+    assert result['status'] == 'COMPLETED', 'Registration task did not complete'
+
+
 def main():
     wait(lambda: call('GET', '/health').text == 'healthy', 'public frontend')
     discovery = wait(lambda: call('GET', '/auth/realms/ciz-poc/.well-known/openid-configuration').json(), 'identity discovery')
@@ -136,6 +147,10 @@ def main():
                     headers={'Content-Type': 'application/octet-stream', 'X-Document-File-Name': 'fictional-smoke.pdf',
                              'X-Document-Content-Type': 'application/pdf'}).json()
     document_id = document['documentId']
+    bas_activation = os.getenv('BAS_KAFKA_READY_FILE')
+    if bas_activation:
+        # Wait for the Azure management-plane check before making any BAS HTTP calls.
+        wait(lambda: Path(bas_activation).is_file(), 'BAS activation from the document event')
     stage('document download')
     downloaded = call('GET', f'/api/cases/{case_id}/documents/{document_id}/content', headers=staff())
     assert downloaded.content == pdf, 'Document round-trip differs'
@@ -144,7 +159,9 @@ def main():
     call('POST', f'/api/cases/{case_id}/submit')
     ocr_deadline = time.monotonic() + OCR_BUDGET_SECONDS
     tasks_path = f'/api/cases/{case_id}/tasks'
-    wait(lambda: bool(call('GET', tasks_path, headers=staff()).json()), 'Kafka submission and Operaton task')
+    tasks = wait(lambda: call('GET', tasks_path, headers=staff()).json(), 'Kafka submission and Operaton task')
+    if bas_activation:
+        complete_registration(tasks, staff)
     extraction_path = f'/api/cases/{case_id}/documents/{document_id}/structuring'
     verify_bas_ocr(extraction_path, staff, ocr_deadline)
     analyses_path = f'/api/cases/{case_id}/impairment-analyses'
@@ -155,6 +172,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (requests.RequestException, RuntimeError, AssertionError, KeyError, ValueError) as error:
+    except (requests.RequestException, RuntimeError, AssertionError, KeyError, ValueError, StopIteration) as error:
         # Exceptions may contain credential-bearing URLs; print no response bodies.
         sys.exit(f'Azure smoke check failed at {CURRENT_CHECK}: {safe_error(error)}')

@@ -206,9 +206,9 @@ Use fictional or approved non-identifiable test documents. The workflow uses
 The Bicep templates configure VNet-integrated Container Apps on the Consumption
 workload profile, one public frontend, one static NAT egress IP, private PostgreSQL,
 Event Hubs' Kafka interface, and an internal stateless S3Proxy gateway backed by
-managed Azure Blob Storage. Most HTTP services and the Kafka-driven workflow
-adapter can scale to zero. The OCR pipeline, BAS and status consumers retain one
-replica. Impairment analysis uses a labelled mock.
+managed Azure Blob Storage. Most HTTP services and the Kafka consumers can
+scale to zero. The OCR pipeline retains a replica for in-process jobs. Impairment
+analysis uses a labelled mock.
 
 See [Azure deployment configuration](infra/README.md) for required secrets,
 federation, cost choices, migration limitations and the exact verification scope.

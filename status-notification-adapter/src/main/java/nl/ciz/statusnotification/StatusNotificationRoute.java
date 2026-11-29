@@ -18,6 +18,7 @@ public class StatusNotificationRoute extends RouteBuilder {
                 .setBody(constant(1))
                 .aggregate(constant("administrative-support-status-updates"), new StatusBatchAggregationStrategy())
                     .completionInterval(batchIntervalMs)
+                    .forceCompletionOnStop()
                     .log("Mock administrative-support workflow started for batch of ${body} status updates");
     }
 }
