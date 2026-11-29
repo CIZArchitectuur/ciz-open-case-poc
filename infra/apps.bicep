@@ -16,6 +16,8 @@ param demoUserPassword string
 param keycloakAdminPassword string
 param ocrRemoteBaseUrl string = ''
 param postgresAdminUser string = 'cizadmin'
+@allowed(['always-on', 'workflow'])
+param kafkaScalingMode string = 'workflow'
 
 var prefix = 'ciz-open-case-${environment}'
 resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = { name: 'cizopencase${suffix}' }
@@ -52,13 +54,21 @@ var realm = union(localRealm, {
         : client.clientId == 'ciz-test-harness' ? union(client, { secret: demoUserPassword }) : client
   )
 })
+var kafkaConnection = eventAccess.listKeys().primaryConnectionString
+var kafkaBootstrapServers = '${events.name}.servicebus.windows.net:9093'
+var databaseHost = '${postgres.name}.postgres.database.azure.com'
+var workflowMaxAttempts = 12
+var workflowOnDemand = kafkaScalingMode == 'workflow'
+var kafkaScaleSecrets = ['kafka-scaler-user', 'kafka-scaler-password']
 var secretValues = {
   'db-password': postgresAdminPassword
   's3-password': s3ProxyPassword
   'blob-account-key': storage.listKeys().keys[0].value
   'keycloak-admin-password': keycloakAdminPassword
   'realm-json': string(realm)
-  'kafka-jaas': 'org.apache.kafka.common.security.plain.PlainLoginModule required username="$ConnectionString" password="${eventAccess.listKeys().primaryConnectionString}";'
+  'kafka-scaler-user': '$ConnectionString'
+  'kafka-scaler-password': kafkaConnection
+  'kafka-jaas': 'org.apache.kafka.common.security.plain.PlainLoginModule required username="$ConnectionString" password="${kafkaConnection}";'
 }
 var basOcrPipelineConfig = loadTextContent('../document-pipeline/bas-ocr.json')
 var commonEnv = [
@@ -66,7 +76,7 @@ var commonEnv = [
   { name: 'API_GATEWAY_URL', value: gatewayUrl }
 ]
 var databaseEnv = [
-  { name: 'DB_HOST', value: '${postgres.name}.postgres.database.azure.com' }
+  { name: 'DB_HOST', value: databaseHost }
   { name: 'DB_PORT', value: '5432' }
   { name: 'DB_USER', value: postgresAdminUser }
   { name: 'DB_PASSWORD', secretRef: 'db-password' }
@@ -75,12 +85,62 @@ var databaseEnv = [
   { name: 'QUARKUS_DATASOURCE_JDBC_ADDITIONAL_JDBC_PROPERTIES_SSLMODE', value: 'require' }
 ]
 var kafkaEnv = [
-  { name: 'KAFKA_BOOTSTRAP_SERVERS', value: '${events.name}.servicebus.windows.net:9093' }
+  { name: 'KAFKA_BOOTSTRAP_SERVERS', value: kafkaBootstrapServers }
   { name: 'KAFKA_SECURITY_PROTOCOL', value: 'SASL_SSL' }
   { name: 'KAFKA_SASL_MECHANISM', value: 'PLAIN' }
   { name: 'KAFKA_SASL_JAAS_CONFIG', secretRef: 'kafka-jaas' }
   { name: 'KAFKA_ENABLE_IDEMPOTENCE', value: 'false' }
 ]
+
+func kafkaRule(name string, servers string, topic string, group string) object => {
+  name: name
+  custom: {
+    type: 'kafka'
+    metadata: {
+      bootstrapServers: servers
+      topic: topic
+      consumerGroup: group
+      offsetResetPolicy: 'earliest'
+      activationLagThreshold: '0'
+      lagThreshold: '1'
+      sasl: 'plaintext'
+      tls: 'enable'
+    }
+    auth: [
+      { triggerParameter: 'username', secretRef: 'kafka-scaler-user' }
+      { triggerParameter: 'password', secretRef: 'kafka-scaler-password' }
+    ]
+  }
+}
+
+func pendingWorkRule(host string, user string, database string, query string) object => {
+  name: 'pending-work'
+  custom: {
+    type: 'postgresql'
+    metadata: {
+      host: host
+      userName: user
+      port: '5432'
+      dbName: database
+      sslmode: 'require'
+      query: query
+      activationTargetQueryValue: '0'
+      targetQueryValue: '1'
+    }
+    auth: [{ triggerParameter: 'password', secretRef: 'db-password' }]
+  }
+}
+
+// The consumer commits Kafka offsets once the receipt is stored. Its scheduler
+// still has to start Operaton and complete any deferred database-backed retries.
+var workflowScaleRules = [
+  kafkaRule('submissions', kafkaBootstrapServers, 'application.submitted', 'workflow-start-submissions')
+  pendingWorkRule(databaseHost, postgresAdminUser, 'workflow', 'SELECT EXISTS (SELECT 1 FROM workflow_receipts WHERE completed_at IS NULL AND attempts < ${workflowMaxAttempts})::int')
+]
+
+var kafkaScaleRulesByApp = {
+  workflow: workflowOnDemand ? workflowScaleRules : []
+}
 
 var specs = [
   {
@@ -217,14 +277,14 @@ var specs = [
     image: '${acr.name}.azurecr.io/workflow-start-adapter:${imageTag}'
     database: 'workflow'
     kafka: true
-    minReplicas: 1
+    minReplicas: workflowOnDemand ? 0 : 1
     cpu: '0.25'
     memory: '0.5Gi'
     readinessPath: '/q/health/ready'
     external: false
     port: 8080
-    secretNames: ['db-password', 'kafka-jaas']
-    env: []
+    secretNames: concat(['db-password', 'kafka-jaas'], workflowOnDemand ? kafkaScaleSecrets : [])
+    env: [{ name: 'WORKFLOW_MAX_ATTEMPTS', value: string(workflowMaxAttempts) }]
     args: []
     volumes: []
     volumeMounts: []
@@ -444,6 +504,7 @@ module apps './modules/container-app.bicep' = [
       targetPort: spec.port
       externalIngress: spec.external
       minReplicas: spec.minReplicas
+      additionalScaleRules: kafkaScaleRulesByApp[?spec.name] ?? []
       cpu: spec.cpu
       memory: spec.memory
       readinessPath: spec.readinessPath

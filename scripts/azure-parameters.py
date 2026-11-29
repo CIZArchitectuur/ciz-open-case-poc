@@ -29,6 +29,9 @@ def parameters(stage, env):
             raise ValueError('OCR_REMOTE_BASE_URL must be an HTTPS origin without credentials')
     values = dict(environment=env.get('AZURE_ENVIRONMENT', 'dev'), suffix=env['AZURE_SUFFIX'],
                   postgresAdminPassword=env['POSTGRES_ADMIN_PASSWORD'])
+    kafka_mode = env.get('AZURE_KAFKA_SCALING', 'workflow')
+    if kafka_mode not in ('always-on', 'workflow'):
+        raise ValueError('AZURE_KAFKA_SCALING must be always-on or workflow')
     if stage == 'apps':
         for name in ('REGISTRY_PASSWORD', 'DEFAULT_DOMAIN', 'IMAGE_TAG'):
             if not env.get(name):
@@ -36,7 +39,7 @@ def parameters(stage, env):
         values.update(registryPassword=env['REGISTRY_PASSWORD'], defaultDomain=env['DEFAULT_DOMAIN'],
                       imageTag=env['IMAGE_TAG'], s3ProxyPassword=env['S3_PROXY_PASSWORD'],
                       demoUserPassword=env['DEMO_USER_PASSWORD'],
-                      keycloakAdminPassword=env['KEYCLOAK_ADMIN_PASSWORD'])
+                      keycloakAdminPassword=env['KEYCLOAK_ADMIN_PASSWORD'], kafkaScalingMode=kafka_mode)
         if ocr_url:
             values['ocrRemoteBaseUrl'] = ocr_url.rstrip('/')
     return {'$schema': 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#',

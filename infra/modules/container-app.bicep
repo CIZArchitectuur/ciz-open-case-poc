@@ -15,6 +15,7 @@ param volumeMounts array = []
 param args array = []
 param command array = []
 param minReplicas int = 0
+param additionalScaleRules array = []
 param cpu string = '0.25'
 param memory string = '0.5Gi'
 param readinessPath string = '/q/health/ready'
@@ -71,7 +72,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
       scale: {
         minReplicas: minReplicas
         maxReplicas: 1
-        rules: [{ name: 'http', http: { metadata: { concurrentRequests: '10' } } }]
+        rules: concat([{ name: 'http', http: { metadata: { concurrentRequests: '10' } } }], additionalScaleRules)
       }
     }
   }
