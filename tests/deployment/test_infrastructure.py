@@ -164,6 +164,7 @@ class DeploymentContracts(unittest.TestCase):
         case = next(s for s in self.apps['variables']['specs'] if s['name'] == 'case')
         env = {e['name']: e['value'] for e in case['env']}
         self.assertEqual(env['QUARKUS_REST_CLIENT_ASSESSMENT_API_READ_TIMEOUT'], '45000')
+        self.assertEqual(env['QUARKUS_REST_CLIENT_BAS_API_READ_TIMEOUT'], '45000')
         self.assertEqual(env['DOCUMENT_READ_TIMEOUT_MS'], '45000')
         self.assertEqual(env['OPERATON_READ_TIMEOUT_MS'], '30000')
 
