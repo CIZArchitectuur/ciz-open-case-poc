@@ -153,9 +153,10 @@ jobs:
         run: bash scripts/azure-verify-status-consumer.sh
       - name: Verify Kafka consumers scale back to zero
         run: bash scripts/azure-verify-kafka-scaling.sh
-      - name: Restore the previous Kafka mode after failed live verification
-        if: ${{ failure() && steps.apps.outcome == 'success' && inputs.kafka_scaling != 'always-on' }}
+      - name: Restore the fallback Kafka mode after a failed rollout
+        if: ${{ failure() && inputs.kafka_scaling != 'always-on' && (steps.apps.outcome == 'success' || steps.apps.outcome == 'failure') }}
         run: |
+          [[ -s "$RUNNER_TEMP/apps.parameters.json" ]] || exit 0
           fallback=always-on
           if [[ "$AZURE_KAFKA_SCALING" == all ]]; then fallback=workflow; fi
           az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" \
