@@ -1,6 +1,11 @@
 name: Azure runtime diagnostics
 on:
   workflow_dispatch:
+    inputs:
+      inspect_kafka_backlog:
+        description: Run a temporary read-only backlog check inside the Azure network
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -54,3 +59,11 @@ jobs:
                 Log_s contains 'unsupported' or Log_s contains 'invalid', 'configuration', 'other')
             | summarize count(), lastSeen=max(TimeGenerated) by ContainerAppName_s, RevisionName_s, reason, category
             | order by lastSeen desc" -o table
+      - uses: actions/checkout@v4
+        if: inputs.inspect_kafka_backlog
+      - name: Inspect workflow backlog and Kafka offsets
+        if: inputs.inspect_kafka_backlog
+        env:
+          AZURE_RESOURCE_GROUP: ciz-open-case-poc-dev
+          POSTGRES_ADMIN_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
+        run: bash scripts/azure-kafka-backlog.sh
