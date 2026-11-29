@@ -8,6 +8,12 @@ on:
         type: string
         default: cizdev42
         required: true
+      kafka_scaling:
+        description: Kafka consumer deployment mode
+        type: choice
+        default: workflow
+        options: [workflow, always-on]
+        required: true
 
 concurrency:
   group: azure-deploy-dev
@@ -21,6 +27,7 @@ env:
   AZURE_RESOURCE_GROUP: ciz-open-case-poc-dev
   AZURE_SUFFIX: ${{ inputs.suffix }}
   AZURE_ENVIRONMENT: dev
+  AZURE_KAFKA_SCALING: ${{ inputs.kafka_scaling }}
   IMAGE_TAG: ${{ github.sha }}
 
 jobs:
@@ -107,6 +114,7 @@ jobs:
       - name: Build and push all application images
         run: bash scripts/azure-build-images.sh
       - name: Deploy applications
+        id: apps
         run: |
           set -euo pipefail
           python3 scripts/azure-parameters.py apps
@@ -116,10 +124,20 @@ jobs:
           echo "FRONTEND_URL=https://ciz-dev-frontend.$DEFAULT_DOMAIN" >> "$GITHUB_ENV"
       - name: Check single NAT egress and public ingress
         run: bash scripts/azure-verify-infrastructure.sh
+      - name: Verify Kafka consumers are cold before the smoke test
+        run: bash scripts/azure-verify-kafka-scaling.sh
       - name: Verify deployed API, authentication, documents and asynchronous workflow
         run: |
           docker build -f tests/Dockerfile -t ciz-azure-smoke .
           docker run --rm -e FRONTEND_URL -e DEMO_USER_PASSWORD ciz-azure-smoke python tests/deployment/smoke.py
+      - name: Verify Kafka consumers scale back to zero
+        run: bash scripts/azure-verify-kafka-scaling.sh
+      - name: Restore always-on Kafka consumers after failed live verification
+        if: ${{ failure() && steps.apps.outcome == 'success' && inputs.kafka_scaling != 'always-on' }}
+        run: |
+          az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "apps-recovery-$GITHUB_RUN_ID" --template-file infra/apps.bicep \
+            --parameters @"$RUNNER_TEMP/apps.parameters.json" kafkaScalingMode=always-on --output none
       - name: Deployment summary
         run: |
           printf 'Frontend: %s\n\nConsumption workload profile, private PostgreSQL, one public application ingress and one NAT egress.\n\nOCR uses the CIZ BAS service. Impairment analysis uses a labelled mock. Use only fictional or approved non-identifiable test documents.\n' "$FRONTEND_URL" >> "$GITHUB_STEP_SUMMARY"
