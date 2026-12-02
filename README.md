@@ -196,7 +196,8 @@ This sends the demo PDF to OpenAI and may incur API charges. Use only the fictio
 ## Azure deploy
 
 The manually triggered [Azure deploy workflow](.github/workflows/deploy.yml) runs
-CI, deploys to the existing `ciz-open-case-poc-dev` resource group using the
+CI, deploys to the `ciz-open-case-poc-dev` resource group (created in `westeurope`
+when missing; the service principal needs subscription-level rights to do so) using the
 `github-ciz-open-case-poc` service principal with OIDC, then verifies the deployed
 API, authentication, document storage and asynchronous workflow. The Azure
 document pipeline calls CIZ BAS OCR and processes each PDF as one document.

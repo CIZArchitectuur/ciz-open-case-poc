@@ -2,8 +2,8 @@
 
 Run **Azure deploy** from GitHub Actions (`workflow_dispatch`). The workflow first
 runs the same CI workflow as pushes and pull requests. It deploys the selected
-commit to the existing resource group `ciz-open-case-poc-dev`; it does not create a
-resource group, register subscription providers or grant Azure roles.
+commit to the resource group `ciz-open-case-poc-dev` (`westeurope`), creating it when
+missing; it does not register subscription providers or grant Azure roles.
 
 ## Network and cost choices
 
@@ -68,8 +68,10 @@ the app subnet. This is not a fully private Azure management/build environment.
 
 Set the repository variable `AZURE_SUBSCRIPTION_ID` to the intended target
 subscription. For the CIZ architecture sandbox, use the subscription ID for
-`ciz_architecture_sbx`. Create the target resource group and grant the GitHub
-deployment identity Contributor on that group before dispatching the workflow.
+`ciz_architecture_sbx`. The workflow creates the target resource group when it is
+missing, so the GitHub deployment identity needs a role that allows
+`Microsoft.Resources/subscriptions/resourceGroups/write` on the subscription (for
+example Contributor). If the group already exists, Contributor on that group suffices.
 The optional repository variable `OCR_REMOTE_BASE_URL` overrides the BAS OCR
 HTTPS origin built into the pinned private pipeline.
 
