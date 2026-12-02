@@ -11,8 +11,8 @@ on:
       kafka_scaling:
         description: Kafka consumer deployment mode
         type: choice
-        default: workflow
-        options: [workflow, always-on]
+        default: all
+        options: [all, workflow, always-on]
         required: true
 
 concurrency:
@@ -136,15 +136,39 @@ jobs:
       - name: Verify deployed API, authentication, documents and asynchronous workflow
         run: |
           docker build -f tests/Dockerfile -t ciz-azure-smoke .
-          docker run --rm -e FRONTEND_URL -e DEMO_USER_PASSWORD ciz-azure-smoke python tests/deployment/smoke.py
+          smoke_options=()
+          if [[ "$AZURE_KAFKA_SCALING" == all ]]; then
+            echo "KAFKA_SMOKE_START=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+            signal_dir=$(mktemp -d "$RUNNER_TEMP/bas-activation.XXXXXX")
+            chmod 755 "$signal_dir"
+            (
+              bash scripts/azure-verify-kafka-scaling.sh bas-active && touch "$signal_dir/active"
+            ) &
+            bas_check=$!
+            trap 'kill "$bas_check" 2>/dev/null || true' EXIT
+            smoke_options=(--mount "type=bind,src=$signal_dir,dst=/bas-activation,readonly"
+              -e BAS_KAFKA_READY_FILE=/bas-activation/active)
+          fi
+          docker run --rm -e FRONTEND_URL -e DEMO_USER_PASSWORD "${smoke_options[@]}" \
+            ciz-azure-smoke python tests/deployment/smoke.py
+          if [[ "$AZURE_KAFKA_SCALING" == all ]]; then
+            wait "$bas_check"
+            trap - EXIT
+          fi
+      - name: Verify the status consumer completed a Kafka batch
+        if: inputs.kafka_scaling == 'all'
+        run: bash scripts/azure-verify-status-consumer.sh
       - name: Verify Kafka consumers scale back to zero
         run: bash scripts/azure-verify-kafka-scaling.sh
-      - name: Restore always-on Kafka consumers after failed live verification
-        if: ${{ failure() && steps.apps.outcome == 'success' && inputs.kafka_scaling != 'always-on' }}
+      - name: Restore the fallback Kafka mode after a failed rollout
+        if: ${{ failure() && inputs.kafka_scaling != 'always-on' && (steps.apps.outcome == 'success' || steps.apps.outcome == 'failure') }}
         run: |
+          [[ -s "$RUNNER_TEMP/apps.parameters.json" ]] || exit 0
+          fallback=always-on
+          if [[ "$AZURE_KAFKA_SCALING" == all ]]; then fallback=workflow; fi
           az deployment group create --resource-group "$AZURE_RESOURCE_GROUP" \
             --name "apps-recovery-$GITHUB_RUN_ID" --template-file infra/apps.bicep \
-            --parameters @"$RUNNER_TEMP/apps.parameters.json" kafkaScalingMode=always-on --output none
+            --parameters @"$RUNNER_TEMP/apps.parameters.json" "kafkaScalingMode=$fallback" --output none
       - name: Deployment summary
         run: |
           printf 'Frontend: %s\n\nConsumption workload profile, private PostgreSQL, one public application ingress and one NAT egress.\n\nOCR uses the CIZ BAS service. Impairment analysis uses a labelled mock. Use only fictional or approved non-identifiable test documents.\n' "$FRONTEND_URL" >> "$GITHUB_STEP_SUMMARY"

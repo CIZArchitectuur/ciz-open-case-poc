@@ -16,8 +16,8 @@ param demoUserPassword string
 param keycloakAdminPassword string
 param ocrRemoteBaseUrl string = ''
 param postgresAdminUser string = 'cizadmin'
-@allowed(['always-on', 'workflow'])
-param kafkaScalingMode string = 'workflow'
+@allowed(['always-on', 'workflow', 'all'])
+param kafkaScalingMode string = 'all'
 
 var prefix = 'ciz-open-case-${environment}'
 resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = { name: 'cizopencase${suffix}' }
@@ -58,7 +58,8 @@ var kafkaConnection = eventAccess.listKeys().primaryConnectionString
 var kafkaBootstrapServers = '${events.name}.servicebus.windows.net:9093'
 var databaseHost = '${postgres.name}.postgres.database.azure.com'
 var workflowMaxAttempts = 12
-var workflowOnDemand = kafkaScalingMode == 'workflow'
+var workflowOnDemand = kafkaScalingMode != 'always-on'
+var allConsumersOnDemand = kafkaScalingMode == 'all'
 var kafkaScaleSecrets = ['kafka-scaler-user', 'kafka-scaler-password']
 var secretValues = {
   'db-password': postgresAdminPassword
@@ -138,7 +139,17 @@ var workflowScaleRules = [
   pendingWorkRule(databaseHost, postgresAdminUser, 'workflow', 'SELECT EXISTS (SELECT 1 FROM workflow_receipts WHERE completed_at IS NULL AND attempts < ${workflowMaxAttempts})::int')
 ]
 
+var basScaleRules = [
+  kafkaRule('submissions', kafkaBootstrapServers, 'application.submitted', 'bas-submissions')
+  kafkaRule('documents', kafkaBootstrapServers, 'document.received', 'bas-document-receipts')
+  pendingWorkRule(databaseHost, postgresAdminUser, 'bas', loadTextContent('./modules/bas-pending-work.sql'))
+]
+var statusScaleRules = [
+  kafkaRule('statuses', kafkaBootstrapServers, 'application.status.changed', 'administrative-support-mock')
+]
 var kafkaScaleRulesByApp = {
+  bas: allConsumersOnDemand ? basScaleRules : []
+  status: allConsumersOnDemand ? statusScaleRules : []
   workflow: workflowOnDemand ? workflowScaleRules : []
 }
 
@@ -231,6 +242,7 @@ var specs = [
       { name: 'OIDC_ROLE_CLAIM_PATH', value: 'ciz_roles' }
       { name: 'CORS_ORIGINS', value: publicUrl }
       { name: 'QUARKUS_REST_CLIENT_ASSESSMENT_API_READ_TIMEOUT', value: '45000' }
+      { name: 'QUARKUS_REST_CLIENT_BAS_API_READ_TIMEOUT', value: '45000' }
       { name: 'DOCUMENT_READ_TIMEOUT_MS', value: '45000' }
       { name: 'OPERATON_READ_TIMEOUT_MS', value: '30000' }
     ]
@@ -243,13 +255,13 @@ var specs = [
     image: '${acr.name}.azurecr.io/bas-service:${imageTag}'
     database: 'bas'
     kafka: true
-    minReplicas: 1
+    minReplicas: allConsumersOnDemand ? 0 : 1
     cpu: '0.25'
     memory: '0.5Gi'
     readinessPath: '/q/health/ready'
     external: false
     port: 8080
-    secretNames: ['db-password', 'kafka-jaas']
+    secretNames: concat(['db-password', 'kafka-jaas'], allConsumersOnDemand ? kafkaScaleSecrets : [])
     env: []
     args: []
     volumes: []
@@ -376,13 +388,13 @@ var specs = [
     image: '${acr.name}.azurecr.io/status-notification-adapter:${imageTag}'
     database: ''
     kafka: true
-    minReplicas: 1
+    minReplicas: allConsumersOnDemand ? 0 : 1
     cpu: '0.25'
     memory: '0.5Gi'
     readinessPath: '/ready'
     external: false
     port: 8080
-    secretNames: ['kafka-jaas']
+    secretNames: concat(['kafka-jaas'], allConsumersOnDemand ? kafkaScaleSecrets : [])
     env: []
     args: []
     volumes: []

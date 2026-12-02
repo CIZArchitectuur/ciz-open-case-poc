@@ -38,10 +38,10 @@ missing; it does not register subscription providers or grant Azure roles.
   the deployment Contributor to grant data-plane roles it cannot grant. A
   dedicated runtime managed identity plus a preassigned Storage Blob Data
   Contributor role is an alternative when an administrator provisions that role.
-- HTTP-driven apps have zero minimum replicas and at most one replica. The BAS and
-  status consumers retain one replica. The workflow adapter scales from zero on
-  Kafka submission lag and stays available for outstanding receipts in its own
-  PostgreSQL database, including deferred Operaton retries. Keycloak scales to zero, so the first login after inactivity may take longer.
+- HTTP-driven apps have zero minimum replicas and at most one replica. The workflow,
+  BAS and status consumers also scale from zero on Kafka lag. Workflow and BAS
+  keep running while their own PostgreSQL databases have actionable work,
+  including deferred Operaton retries and in-progress OCR. Keycloak scales to zero, so the first login after inactivity may take longer.
 - Log Analytics has a 0.1 GB daily ingestion cap. Once the cap is reached,
   log ingestion may pause until the daily reset.
 - The pinned private document pipeline uses `hybrid_paddle` to call the CIZ BAS OCR
@@ -144,11 +144,13 @@ resources, application completeness, public ingress count, NAT, private PostgreS
 persistence, secure parameters and missing-configuration handling. CI also runs the
 application checks listed in the root README.
 
-`Azure deploy` defaults to `kafka_scaling=workflow`. After confirming zero replicas for
-`ciz-dev-workflow`, it submits a case through the normal API and requires the
-Operaton task to appear. It also requires the replica count to return to zero.
-Use `always-on` to run Kafka consumers continuously. Failed live verification of
-the event-driven mode restores the always-on settings using the deployed images.
+`Azure deploy` defaults to `kafka_scaling=all`. It verifies that the three Kafka
+consumers start at zero. The smoke check uploads a document and verifies that BAS
+starts before its API is called. It submits a case and checks for the Operaton
+task, then completes registration and checks for a status batch. All three
+consumers must return to zero. Use `workflow` for on-demand workflow only or
+`always-on` for continuously running consumers. Failed live verification restores
+the preceding mode (`workflow` for `all`, `always-on` for `workflow`).
 
 The Blob container is provisioned by Bicep before the apps start. After deploying,
 Actions runs an internal Container Apps job which calls `https://api.ipify.org`. Its observed address
